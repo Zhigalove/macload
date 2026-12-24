@@ -1,0 +1,44 @@
+name: Release DMG
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-dmg:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build DMG
+        env:
+          MACLOAD_VERSION: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && github.ref_name || '0.1.0' }}
+        run: |
+          export MACLOAD_VERSION="${MACLOAD_VERSION#v}"
+          chmod +x scripts/build-app.sh scripts/build-dmg.sh
+          ./scripts/build-dmg.sh
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacLoad-arm64
+          path: |
+            build/*.dmg
+            build/*.dmg.sha256
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/*.dmg
+            build/*.dmg.sha256
+          generate_release_notes: true
