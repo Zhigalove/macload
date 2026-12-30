@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var localKeyMonitor: Any?
     private let collector = MetricsCollector()
     private let viewModel = DashboardViewModel()
+    private let panelCornerRadius: CGFloat = 16
 
     private var timer: Timer?
     private var lastLevel: LoadLevel = .normal
@@ -81,12 +82,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         effectView.material = .popover
         effectView.blendingMode = .behindWindow
         effectView.state = .active
+        effectView.maskImage = Self.roundedMaskImage(size: fittingSize, cornerRadius: panelCornerRadius)
         effectView.wantsLayer = true
-        effectView.layer?.cornerRadius = 16
+        effectView.layer?.backgroundColor = NSColor.clear.cgColor
+        effectView.layer?.cornerRadius = panelCornerRadius
+        effectView.layer?.cornerCurve = .circular
         effectView.layer?.masksToBounds = true
         effectView.layer?.borderWidth = 0.75
         effectView.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
 
+        hostingController.view.wantsLayer = true
+        hostingController.view.layer?.backgroundColor = NSColor.clear.cgColor
         hostingController.view.frame = effectView.bounds
         hostingController.view.autoresizingMask = [.width, .height]
         effectView.addSubview(hostingController.view)
@@ -104,6 +110,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         floatingPanel.collectionBehavior = [.transient, .ignoresCycle, .moveToActiveSpace]
         floatingPanel.contentView = effectView
         panel = floatingPanel
+    }
+
+    private static func roundedMaskImage(size: NSSize, cornerRadius: CGFloat) -> NSImage {
+        let imageSize = NSSize(width: max(size.width, cornerRadius * 2), height: max(size.height, cornerRadius * 2))
+        return NSImage(size: imageSize, flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+            return true
+        }
     }
 
     @objc private func togglePopover() {
@@ -124,9 +139,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isPopoverOpen = true
         sample(diskMaxAge: 5.0, forceHistory: false)
 
-        if let contentView = panel.contentView?.subviews.first {
+        if let effectView = panel.contentView as? NSVisualEffectView,
+           let contentView = effectView.subviews.first {
             let size = contentView.fittingSize
-            panel.setContentSize(size)
+            if effectView.frame.size != size {
+                panel.setContentSize(size)
+                effectView.maskImage = Self.roundedMaskImage(size: size, cornerRadius: panelCornerRadius)
+            }
         }
 
         let buttonRect = buttonWindow.convertToScreen(button.bounds)
@@ -139,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         panel.setFrameOrigin(NSPoint(x: round(originX), y: round(originY)))
+        panel.invalidateShadow()
         panel.orderFrontRegardless()
         startMonitors()
         scheduleTimer(interval: foregroundInterval)
