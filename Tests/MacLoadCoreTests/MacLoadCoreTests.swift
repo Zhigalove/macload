@@ -58,6 +58,28 @@ struct MacLoadCoreTests {
         #expect(DiskMetrics(usedBytes: 50, availableBytes: 50, totalBytes: 100).percent == 50)
     }
 
+    @Test func textMenuBarMetrics() {
+        let snap = SystemSnapshot(
+            cpuLoad: 26.4,
+            cpuTemp: 50,
+            gpuLoad: 98.6,
+            gpuTemp: 60,
+            memory: MemoryMetrics(usedBytes: 69, totalBytes: 100),
+            disk: DiskMetrics(name: "Macintosh HD", usedBytes: 92, availableBytes: 8, totalBytes: 100)
+        )
+        let metrics = snap.menuBarMetrics
+        #expect(metrics.count == 4)
+        #expect(metrics[0].label == "CPU" && metrics[0].percent == 26 && metrics[0].level == .normal)
+        #expect(metrics[1].label == "GPU" && metrics[1].percent == 99 && metrics[1].level == .critical)
+        #expect(metrics[2].label == "RAM" && metrics[2].percent == 69 && metrics[2].level == .normal)
+        #expect(metrics[3].label == "DISK" && metrics[3].percent == 92 && metrics[3].level == .critical)
+
+        let elevatedDisk = SystemSnapshot(
+            disk: DiskMetrics(usedBytes: 85, availableBytes: 15, totalBytes: 100)
+        )
+        #expect(elevatedDisk.menuBarMetrics[3].level == .elevated)
+    }
+
     @Test func byteFormatterOutputs() {
         let unit = L10n.gigabytesUnit
         #expect(ByteFormatter.gigabytes(16 * 1_073_741_824) == "16.0 \(unit)")

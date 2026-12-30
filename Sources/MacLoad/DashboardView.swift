@@ -2,6 +2,13 @@ import SwiftUI
 import ServiceManagement
 import MacLoadCore
 
+enum MenuBarMode: String {
+    case speedometer
+    case text
+
+    static let storageKey = "menuBarMode"
+}
+
 @MainActor
 final class DashboardViewModel: ObservableObject {
     @Published var snapshot: SystemSnapshot = .init()
@@ -9,6 +16,7 @@ final class DashboardViewModel: ObservableObject {
     @Published var gpuHistory: [Double] = []
     @Published var launchAtLogin: Bool = false
     @Published var launchAtLoginError: String?
+    @Published private(set) var menuBarMode: MenuBarMode
 
     private let maxSamples = 40
     private let historyInterval: TimeInterval = 3.0
@@ -17,7 +25,20 @@ final class DashboardViewModel: ObservableObject {
     private var bgGPUHistory: [Double] = []
 
     var onToggleLaunchAtLogin: ((Bool) -> (enabled: Bool, errorMessage: String?))?
+    var onMenuBarModeChange: ((MenuBarMode) -> Void)?
     var onQuit: (() -> Void)?
+
+    init() {
+        let saved = UserDefaults.standard.string(forKey: MenuBarMode.storageKey) ?? ""
+        menuBarMode = MenuBarMode(rawValue: saved) ?? .speedometer
+    }
+
+    func setMenuBarMode(_ mode: MenuBarMode) {
+        guard mode != menuBarMode else { return }
+        menuBarMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: MenuBarMode.storageKey)
+        onMenuBarModeChange?(mode)
+    }
 
     /// Records a sample at a fixed ~3s cadence so the sparkline time window
     /// stays consistent (~2 min) whether the popover is open or closed.
@@ -90,7 +111,7 @@ struct DashboardView: View {
             footer
         }
         .padding(14)
-        .frame(width: 296)
+        .frame(width: 320)
         .background(Color.clear)
     }
 
@@ -191,7 +212,7 @@ struct DashboardView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack {
+            HStack(spacing: 8) {
                 Toggle(isOn: Binding(
                     get: { viewModel.launchAtLogin },
                     set: { viewModel.setLaunchAtLogin($0) }
@@ -199,11 +220,26 @@ struct DashboardView: View {
                     Text(L10n.launchAtLogin)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.secondary)
+                        .fixedSize()
                 }
                 .toggleStyle(.switch)
                 .controlSize(.mini)
+                .fixedSize()
 
-                Spacer()
+                Toggle(isOn: Binding(
+                    get: { viewModel.menuBarMode == .text },
+                    set: { viewModel.setMenuBarMode($0 ? .text : .speedometer) }
+                )) {
+                    Text(L10n.menuBarModeText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .fixedSize()
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .fixedSize()
+
+                Spacer(minLength: 4)
 
                 Button {
                     viewModel.onQuit?()
@@ -211,7 +247,8 @@ struct DashboardView: View {
                     Text(L10n.quit)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.secondary)
-                        .padding(.horizontal, 8)
+                        .fixedSize()
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)

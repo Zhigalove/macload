@@ -35,4 +35,8 @@ public enum L10n {
             : "Couldn't update — move MacLoad to Applications first"
     }
     public static var quit: String { isRussian ? "Выйти" : "Quit" }
+
+    public static var menuBarMode: String { isRussian ? "Строка меню" : "Menu bar" }
+    public static var menuBarModeIcon: String { isRussian ? "Спидометр" : "Gauge" }
+    public static var menuBarModeText: String { isRussian ? "Подробно" : "Detailed" }
 }

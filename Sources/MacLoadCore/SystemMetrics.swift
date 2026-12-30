@@ -167,6 +167,44 @@ public struct SystemSnapshot: Equatable {
         computeLoadLevel(effectiveLoadPercent: headlineLoad * 100.0, previous: .normal)
     }
 
+    public var diskLevel: LoadLevel {
+        LoadThresholds.ratioLevel(
+            disk.ratio,
+            elevated: LoadThresholds.elevatedDiskRatio,
+            critical: LoadThresholds.criticalDiskRatio
+        )
+    }
+
+    /// Four compact metrics for the text menu bar mode: CPU, GPU, RAM and disk fill.
+    public var menuBarMetrics: [MenuBarMetric] {
+        [
+            MenuBarMetric(
+                label: "CPU",
+                percent: Int(min(max(cpuLoad, 0), 100).rounded()),
+                level: LoadThresholds.level(loadPercent: cpuLoad, temperature: cpuTemp)
+            ),
+            MenuBarMetric(
+                label: "GPU",
+                percent: Int(min(max(gpuLoad, 0), 100).rounded()),
+                level: LoadThresholds.level(loadPercent: gpuLoad, temperature: gpuTemp)
+            ),
+            MenuBarMetric(
+                label: "RAM",
+                percent: memory.percent,
+                level: LoadThresholds.ratioLevel(
+                    memory.ratio,
+                    elevated: LoadThresholds.elevatedRAMRatio,
+                    critical: LoadThresholds.criticalRAMRatio
+                )
+            ),
+            MenuBarMetric(
+                label: "DISK",
+                percent: disk.percent,
+                level: diskLevel
+            )
+        ]
+    }
+
     /// Computes load level with hysteresis so the menu bar icon does not flicker near boundaries.
     public func computeLoadLevel(effectiveLoadPercent: Double, previous: LoadLevel) -> LoadLevel {
         let maxTemp = max(cpuTemp ?? 0, gpuTemp ?? 0)
@@ -193,6 +231,18 @@ public struct SystemSnapshot: Equatable {
         }
 
         return .normal
+    }
+}
+
+public struct MenuBarMetric: Equatable {
+    public var label: String
+    public var percent: Int
+    public var level: LoadLevel
+
+    public init(label: String, percent: Int, level: LoadLevel) {
+        self.label = label
+        self.percent = percent
+        self.level = level
     }
 }
 

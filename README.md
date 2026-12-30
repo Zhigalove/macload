@@ -15,6 +15,10 @@
   - **Elevated** (`≥ 65%` load, `≥ 82°C`, or `≥ 90%` RAM) — amber
   - **Max** (`≥ 85%` load, `≥ 93°C`, or `≥ 96%` RAM) — red
   - Smoothed with EMA and hysteresis so brief spikes never cause flickering.
+- **Text menu bar mode** — toggle in the popover switches the speedometer for a compact
+  two-row readout with left-aligned labels **CPU**, **GPU**, **RAM** and **DISK** fill
+  percentages, each color-coded amber/red by its own thresholds. The choice is saved
+  between launches.
 - **Compact popover dashboard** on click:
   - **CPU** and **GPU** load gauges, temperatures (`°C`), ~2-minute sparkline history, `avg` / `max`
   - **RAM** and **Swap** usage

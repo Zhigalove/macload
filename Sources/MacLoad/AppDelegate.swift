@@ -4,9 +4,12 @@ import ServiceManagement
 import MacLoadCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
-    private let popover = NSPopover()
+    private var panel: NSPanel?
+    private var globalClickMonitor: Any?
+    private var localClickMonitor: Any?
+    private var localKeyMonitor: Any?
     private let collector = MetricsCollector()
     private let viewModel = DashboardViewModel()
 
@@ -16,6 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var lastQuantizedLoad: Int = -1
     private var lastIsDarkBar: Bool = true
     private var lastToolTip: String = ""
+    private var lastSnapshot: SystemSnapshot?
+    private var lastTextSignature: String = ""
+    private var menuBarMode: MenuBarMode = .speedometer
     private var isPopoverOpen = false
 
     private let backgroundInterval: TimeInterval = 3.0
@@ -24,10 +30,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
+        menuBarMode = viewModel.menuBarMode
         setupStatusItem()
         setupPopover()
 
         viewModel.refreshLaunchAtLoginState()
+        viewModel.onMenuBarModeChange = { [weak self] mode in
+            self?.applyMenuBarMode(mode)
+        }
         viewModel.onToggleLaunchAtLogin = { [weak self] enabled in
             self?.setLaunchAtLogin(enabled) ?? (false, nil)
         }
@@ -47,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
         timer = nil
+        stopMonitors()
     }
 
     private func setupStatusItem() {
@@ -54,38 +65,131 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusItem = item
         guard let button = item.button else { return }
         lastIsDarkBar = isDarkAppearance(for: button)
-        button.image = SpeedometerIcon.image(load: 0, level: .normal, isDarkBar: lastIsDarkBar)
         button.imagePosition = .imageOnly
         button.target = self
         button.action = #selector(togglePopover)
         button.toolTip = "MacLoad"
+        updateStatusIcon(snapshot: SystemSnapshot())
     }
 
     private func setupPopover() {
-        popover.behavior = .transient
-        popover.animates = true
-        popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: DashboardView(viewModel: viewModel))
+        let hostingController = NSHostingController(rootView: DashboardView(viewModel: viewModel))
+        let fittingSize = hostingController.view.fittingSize
+
+        let effectView = NSVisualEffectView(frame: NSRect(origin: .zero, size: fittingSize))
+        effectView.material = .popover
+        effectView.blendingMode = .behindWindow
+        effectView.state = .active
+        effectView.wantsLayer = true
+        effectView.layer?.cornerRadius = 16
+        effectView.layer?.masksToBounds = true
+        effectView.layer?.borderWidth = 0.75
+        effectView.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+
+        hostingController.view.frame = effectView.bounds
+        hostingController.view.autoresizingMask = [.width, .height]
+        effectView.addSubview(hostingController.view)
+
+        let floatingPanel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: fittingSize),
+            styleMask: [.nonactivatingPanel, .borderless],
+            backing: .buffered,
+            defer: false
+        )
+        floatingPanel.isOpaque = false
+        floatingPanel.backgroundColor = .clear
+        floatingPanel.hasShadow = true
+        floatingPanel.level = .statusBar
+        floatingPanel.collectionBehavior = [.transient, .ignoresCycle, .moveToActiveSpace]
+        floatingPanel.contentView = effectView
+        panel = floatingPanel
     }
 
     @objc private func togglePopover() {
-        guard let button = statusItem?.button else { return }
-        if popover.isShown {
-            popover.performClose(nil)
+        if isPopoverOpen {
+            closePanel()
         } else {
-            viewModel.refreshLaunchAtLoginState()
-            isPopoverOpen = true
-            sample(diskMaxAge: 5.0, forceHistory: false)
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            scheduleTimer(interval: foregroundInterval)
+            openPanel()
         }
     }
 
-    func popoverDidClose(_ notification: Notification) {
+    private func openPanel() {
+        guard let button = statusItem?.button,
+              let buttonWindow = button.window,
+              let panel else { return }
+
+        viewModel.refreshLaunchAtLoginState()
+        isPopoverOpen = true
+        sample(diskMaxAge: 5.0, forceHistory: false)
+
+        if let contentView = panel.contentView?.subviews.first {
+            let size = contentView.fittingSize
+            panel.setContentSize(size)
+        }
+
+        let buttonRect = buttonWindow.convertToScreen(button.bounds)
+        var originX = buttonRect.midX - panel.frame.width / 2
+        let originY = buttonRect.minY - panel.frame.height - 6
+
+        if let screenFrame = buttonWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame {
+            let margin: CGFloat = 8
+            originX = min(max(originX, screenFrame.minX + margin), screenFrame.maxX - panel.frame.width - margin)
+        }
+
+        panel.setFrameOrigin(NSPoint(x: round(originX), y: round(originY)))
+        panel.orderFrontRegardless()
+        startMonitors()
+        scheduleTimer(interval: foregroundInterval)
+    }
+
+    private func closePanel() {
+        guard isPopoverOpen else { return }
+        panel?.orderOut(nil)
         isPopoverOpen = false
+        stopMonitors()
         scheduleTimer(interval: backgroundInterval)
         if NSApp.isActive {
             NSApp.deactivate()
+        }
+    }
+
+    private func startMonitors() {
+        stopMonitors()
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                self?.closePanel()
+            }
+        }
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            guard let self, self.isPopoverOpen else { return event }
+            if let eventWindow = event.window,
+               eventWindow !== self.panel,
+               eventWindow !== self.statusItem?.button?.window {
+                self.closePanel()
+            }
+            return event
+        }
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 { // Escape
+                self?.closePanel()
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func stopMonitors() {
+        if let globalClickMonitor {
+            NSEvent.removeMonitor(globalClickMonitor)
+            self.globalClickMonitor = nil
+        }
+        if let localClickMonitor {
+            NSEvent.removeMonitor(localClickMonitor)
+            self.localClickMonitor = nil
+        }
+        if let localKeyMonitor {
+            NSEvent.removeMonitor(localKeyMonitor)
+            self.localKeyMonitor = nil
         }
     }
 
@@ -122,8 +226,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return match != .aqua
     }
 
+    private func applyMenuBarMode(_ mode: MenuBarMode) {
+        menuBarMode = mode
+        lastTextSignature = ""
+        lastQuantizedLoad = -1
+        lastLevel = .normal
+        smoothedLoad = nil
+        if let snapshot = lastSnapshot {
+            updateStatusIcon(snapshot: snapshot)
+        }
+    }
+
     private func updateStatusIcon(snapshot: SystemSnapshot) {
+        lastSnapshot = snapshot
         guard let button = statusItem?.button else { return }
+
+        let darkBar = isDarkAppearance(for: button)
+
+        if menuBarMode == .text {
+            let metrics = snapshot.menuBarMetrics
+            let signature = metrics
+                .map { "\($0.percent):\($0.level)" }
+                .joined(separator: "|")
+            let newSignature = "\(signature)|\(darkBar)|\(L10n.isRussian)"
+            if newSignature != lastTextSignature {
+                lastTextSignature = newSignature
+                lastIsDarkBar = darkBar
+                button.image = MetricsTextIcon.image(snapshot: snapshot, isDarkBar: darkBar)
+                button.imagePosition = .imageOnly
+            }
+            updateToolTip(snapshot: snapshot, button: button)
+            return
+        }
 
         let rawLoad = snapshot.headlineLoad
         let alpha = 0.35 // smooth short spikes over ~3 ticks
@@ -140,15 +274,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             previous: lastLevel
         )
         let quantized = Int((currentSmoothed * 20).rounded()) // 5% steps avoids redraw churn
-        let darkBar = isDarkAppearance(for: button)
 
         if level != lastLevel || quantized != lastQuantizedLoad || darkBar != lastIsDarkBar {
             lastLevel = level
             lastQuantizedLoad = quantized
             lastIsDarkBar = darkBar
             button.image = SpeedometerIcon.image(load: currentSmoothed, level: level, isDarkBar: darkBar)
+            button.imagePosition = .imageOnly
         }
 
+        updateToolTip(snapshot: snapshot, button: button)
+    }
+
+    private func updateToolTip(snapshot: SystemSnapshot, button: NSStatusBarButton) {
         let roundedCPU = Int((snapshot.cpuLoad / 5.0).rounded()) * 5
         let roundedGPU = Int((snapshot.gpuLoad / 5.0).rounded()) * 5
         let newToolTip: String
