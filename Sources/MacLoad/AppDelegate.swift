@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastTextSignature: String = ""
     private var menuBarMode: MenuBarMode = .speedometer
     private var isPopoverOpen = false
+    private var lastClosedAt: TimeInterval = -.infinity
 
     private let backgroundInterval: TimeInterval = 3.0
     private let foregroundInterval: TimeInterval = 1.0
@@ -109,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if isPopoverOpen {
             closePanel()
         } else {
+            guard ProcessInfo.processInfo.systemUptime - lastClosedAt >= 0.25 else { return }
             openPanel()
         }
     }
@@ -146,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard isPopoverOpen else { return }
         panel?.orderOut(nil)
         isPopoverOpen = false
+        lastClosedAt = ProcessInfo.processInfo.systemUptime
         stopMonitors()
         scheduleTimer(interval: backgroundInterval)
         if NSApp.isActive {
@@ -157,7 +160,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stopMonitors()
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             Task { @MainActor in
-                self?.closePanel()
+                guard let self else { return }
+                if let button = self.statusItem?.button,
+                   let buttonWindow = button.window {
+                    let buttonRect = buttonWindow.convertToScreen(button.bounds)
+                    if buttonRect.contains(NSEvent.mouseLocation) {
+                        return
+                    }
+                }
+                self.closePanel()
             }
         }
         localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
